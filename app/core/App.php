@@ -21,13 +21,88 @@ class App
      */
     public function run(): void
     {
+        $this->registerRoutes();
+        $this->router->run();
+    }
+
+    /**
+     * Register the application routes
+     *
+     * The registered routes are cached to a file so that they don't have to
+     * be re-registered on every request. The cache is invalidated whenever
+     * the contents of the route files change.
+     */
+    protected function registerRoutes()
+    {
+        $cacheFile = __DIR__ . '/../../storage/routes.cache.php';
+        $signature = $this->routesSignature();
+
+        if (file_exists($cacheFile)) {
+            $cached = require $cacheFile;
+            if (is_array($cached) && ($cached['signature'] ?? null) === $signature) {
+                foreach ($cached['routes'] as $method => $uris) {
+                    foreach ($uris as $uri => $callback) {
+                        $this->router->register($method, $uri, $callback);
+                    }
+                }
+                return;
+            }
+        }
+
         $iterator = new RecursiveDirectoryIterator(__DIR__ . '/../../routes');
         foreach (new RecursiveIteratorIterator($iterator) as $filename) {
             if (strpos($filename, '.php') !== false) {
                 require_once $filename;
             }
         }
-        $this->router->run();
+
+        $this->writeRoutesCache($cacheFile, $signature);
+    }
+
+    /**
+     * Write the registered routes to the routes cache file
+     */
+    protected function writeRoutesCache(string $cacheFile, string $signature)
+    {
+        if (!is_dir(dirname($cacheFile))) {
+            mkdir(dirname($cacheFile), 0777, true);
+        }
+
+        $data = [
+            'signature' => $signature,
+            'routes'    => $this->router->getRoutes(),
+        ];
+
+        try {
+            $serialized = @serialize($data);
+        } catch (\Throwable $e) {
+            $serialized = false;
+        }
+
+        if (!is_string($serialized)) {
+            return;
+        }
+
+        file_put_contents(
+            $cacheFile,
+            "<?php return unserialize(" . var_export($serialized, true) . ");\n"
+        );
+    }
+
+    /**
+     * A unique signature of the route files, used to invalidate the routes cache
+     */
+    protected function routesSignature(): string
+    {
+        $contents = '';
+        $iterator = new RecursiveDirectoryIterator(__DIR__ . '/../../routes');
+        foreach (new RecursiveIteratorIterator($iterator) as $filename) {
+            if (strpos($filename, '.php') !== false) {
+                $contents .= file_get_contents($filename);
+            }
+        }
+
+        return hash('sha256', $contents);
     }
 
     /**
